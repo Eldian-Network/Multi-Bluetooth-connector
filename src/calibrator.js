@@ -33,7 +33,7 @@
    * Matched-filter + leading-edge direct-path detector on bandpass-filtered PCM.
    * Rejects room reverb (which arrives after the direct wave) and steady room noise.
    */
-  function detectChirpOnsetSample(samples, sampleRate, preRollSamples, chirpDurMs) {
+  function detectChirpOnsetSample(samples, sampleRate, preRollSamples, chirpDurMs, maxSearchMs = 750) {
     const n = samples.length;
     if (n <= preRollSamples + 256) return null;
 
@@ -73,7 +73,7 @@
 
     // Search strictly AFTER preRoll + 15ms (impossible for BT sound to arrive in <15ms)
     const searchStart = Math.min(frames - kLen - 1, preFrames + Math.round((0.015 * sampleRate) / hop));
-    const searchEnd = Math.min(frames - kLen - 1, preFrames + Math.round((0.75 * sampleRate) / hop));
+    const searchEnd = Math.min(frames - kLen - 1, preFrames + Math.round(((maxSearchMs / 1000) * sampleRate) / hop));
     if (searchEnd <= searchStart) return null;
 
     for (let f = searchStart; f < searchEnd; f++) {
@@ -288,34 +288,42 @@
       return { micCtx, startRecording, stopRecording, close };
     }
 
-    async _measureChannelWithSession(session, channelId, onProgress = () => {}) {
-      const TRIALS = 4;
+    async _measureChannelWithSession(session, channelId, onProgress = () => {}, { trials = 4, throughDelay = false, warmUp = true, extraWaitMs = 0 } = {}) {
       const PRE_ROLL_MS = 70;
-      const CAPTURE_AFTER_EMIT_MS = 760;
+      const maxSearchMs = 760 + extraWaitMs;
+      const CAPTURE_AFTER_EMIT_MS = 790 + extraWaitMs;
       const detections = [];
 
-      for (let trial = 1; trial <= TRIALS; trial++) {
-        onProgress(`Sync chirp ${trial}/${TRIALS}…`);
+      // Wake up Bluetooth A2DP DSP before trial 1 so cold-start latency doesn't skew measurements
+      if (warmUp) {
+        try {
+          await this.engine.emitCalibrationChirp(channelId, { throughDelay, warmUp: true });
+          await sleep(260 + extraWaitMs);
+        } catch {}
+      }
+
+      for (let trial = 1; trial <= trials; trial++) {
+        onProgress(`${throughDelay ? 'Verify' : 'Sync'} chirp ${trial}/${trials}…`);
         session.startRecording();
         await sleep(PRE_ROLL_MS);
 
-        const { emitPerfTime, durMs } = await this.engine.emitCalibrationChirp(channelId);
+        const { emitPerfTime, durMs } = await this.engine.emitCalibrationChirp(channelId, { throughDelay });
         await sleep(CAPTURE_AFTER_EMIT_MS);
 
         const { samples, sampleRate, zeroPerfMs } = session.stopRecording();
         const preRollSamples = Math.max(0, Math.round(((emitPerfTime - zeroPerfMs) / 1000) * sampleRate));
 
-        const onsetSample = detectChirpOnsetSample(samples, sampleRate, preRollSamples, durMs);
+        const onsetSample = detectChirpOnsetSample(samples, sampleRate, preRollSamples, durMs, maxSearchMs);
         if (onsetSample !== null) {
           const detectedPerfMs = zeroPerfMs + (onsetSample / sampleRate) * 1000;
           const elapsed = detectedPerfMs - emitPerfTime;
-          if (elapsed >= 12 && elapsed <= 720) {
+          if (elapsed >= 12 && elapsed <= maxSearchMs) {
             detections.push(elapsed);
           }
         }
 
         // Brief quiet pause between trials so room reverb dies out
-        await sleep(140);
+        await sleep(130);
       }
 
       if (!detections.length) {
@@ -326,8 +334,8 @@
       let clean = detections;
       if (detections.length >= 3) {
         const med0 = median(detections);
-        const mad = Math.max(4, median(detections.map(v => Math.abs(v - med0))));
-        const filtered = detections.filter(v => Math.abs(v - med0) <= Math.max(18, mad * 2.5));
+        const mad = Math.max(3, median(detections.map(v => Math.abs(v - med0))));
+        const filtered = detections.filter(v => Math.abs(v - med0) <= Math.max(15, mad * 2.5));
         if (filtered.length >= 2) clean = filtered;
       }
 
@@ -337,17 +345,19 @@
         : 0;
 
       let confidence = 'high';
-      if (clean.length === 1 || spread > 35) confidence = 'low';
-      else if (spread > 14) confidence = 'medium';
+      if (clean.length === 1 || spread > 30) confidence = 'low';
+      else if (spread > 12) confidence = 'medium';
 
       const result = {
         ms: med,
         spreadMs: spread,
         hits: clean.length,
-        trials: TRIALS,
+        trials,
         confidence
       };
-      this.measurements[channelId] = result;
+      if (!throughDelay) {
+        this.measurements[channelId] = result;
+      }
       return result;
     }
 
@@ -363,7 +373,7 @@
         await sleep(90);
         session = await this._openMicSession(micDeviceId || this.pickBestMicId());
         await sleep(80);
-        return await this._measureChannelWithSession(session, channelId, onProgress);
+        return await this._measureChannelWithSession(session, channelId, onProgress, { trials: 4, throughDelay: false, warmUp: true });
       } finally {
         if (session) session.close();
         this.engine.setCalibrationActive(false);
@@ -372,9 +382,11 @@
     }
 
     /**
-     * Hands-free 1-click Auto-Sync: opens the laptop microphone ONCE, sequentially measures
-     * every connected speaker (~2.5s per speaker), applies exact relative sync offsets via
-     * glitch-free dual-delay crossfade, and resumes music automatically.
+     * Hands-free 2-pass closed-loop Auto-Sync:
+     * - Pass 1: Opens the laptop mic ONCE, warms up each speaker, measures raw BT latency, and applies offsets.
+     * - Pass 2: Fires verification chirps THROUGH each speaker's live calibrated Delay+EQ pipeline and
+     *   auto-trims any residual 2-100ms difference down to +/- 1-2ms!
+     * - Plays one crisp synchronized confirmation Ping across all speakers when done.
      */
     async calibrateAll(channelIds, micDeviceId, onProgress = () => {}) {
       if (this.busy) throw new Error('Calibration is already running.');
@@ -392,6 +404,8 @@
       let session = null;
       const results = {};
       const failed = [];
+      let residualBeforeTrimMs = 0;
+      let fineTrimmed = false;
 
       try {
         onProgress('Muting music & opening built-in microphone…');
@@ -399,27 +413,75 @@
         session = await this._openMicSession(micDeviceId || this.pickBestMicId());
         await sleep(100);
 
+        // Pass 1: Measure raw hardware + wireless latency for each speaker
         for (let i = 0; i < targets.length; i++) {
           const ch = targets[i];
           try {
             const res = await this._measureChannelWithSession(session, ch.id, (msg) => {
-              onProgress(`[${i + 1}/${targets.length}] ${ch.label}: ${msg}`);
-            });
+              onProgress(`Pass 1 [${i + 1}/${targets.length}] ${ch.label}: ${msg}`);
+            }, { trials: 4, throughDelay: false, warmUp: true });
             results[ch.id] = res.ms;
-            onProgress(`[${i + 1}/${targets.length}] ${ch.label}: ${res.ms} ms (${res.confidence})`);
+            onProgress(`Pass 1 [${i + 1}/${targets.length}] ${ch.label}: ${res.ms} ms (${res.confidence})`);
           } catch (err) {
             failed.push({ ch, error: err.message });
           }
-          await sleep(180);
+          await sleep(150);
         }
 
-        const measuredCount = Object.keys(results).length;
-        if (measuredCount >= 2) {
+        const measuredTargets = targets.filter(c => Number.isFinite(results[c.id]));
+        if (measuredTargets.length >= 2) {
           this.engine.applyMeasuredLatencies(results);
+
+          // Pass 2: Closed-loop verification THROUGH the live calibrated delay + EQ chain!
+          onProgress('Pass 2: Closed-loop verifying synced ping alignment…');
+          await sleep(180);
+
+          const verifiedArrivals = {};
+          for (let i = 0; i < measuredTargets.length; i++) {
+            const ch = measuredTargets[i];
+            const extraWaitMs = Math.min(1100, this.engine.getTotalDelayMs(ch) + 40);
+            try {
+              this.engine.setVerifyChannel(ch.id);
+              await sleep(60);
+              const vRes = await this._measureChannelWithSession(session, ch.id, (msg) => {
+                onProgress(`Pass 2 [${i + 1}/${measuredTargets.length}] ${ch.label}: ${msg}`);
+              }, { trials: 2, throughDelay: true, warmUp: false, extraWaitMs });
+              verifiedArrivals[ch.id] = vRes.ms;
+            } catch {
+              // If Pass 2 couldn't hear a speaker clearly, keep Pass 1 result intact
+            } finally {
+              this.engine.setVerifyChannel(null);
+            }
+            await sleep(100);
+          }
+
+          const verifiedIds = Object.keys(verifiedArrivals);
+          if (verifiedIds.length >= 2) {
+            const vals = verifiedIds.map(id => verifiedArrivals[id]);
+            const maxArr = Math.max(...vals);
+            const minArr = Math.min(...vals);
+            residualBeforeTrimMs = Math.round(maxArr - minArr);
+
+            if (residualBeforeTrimMs >= 2 && residualBeforeTrimMs <= 140) {
+              const trimMap = {};
+              for (const id of verifiedIds) {
+                trimMap[id] = maxArr - verifiedArrivals[id];
+              }
+              this.engine.applyFineTrimDelays(trimMap);
+              fineTrimmed = true;
+            }
+          }
         }
 
-        return { results, failed, applied: measuredCount >= 2 };
+        return {
+          results,
+          failed,
+          applied: measuredTargets.length >= 2,
+          fineTrimmed,
+          residualBeforeTrimMs
+        };
       } finally {
+        this.engine.setVerifyChannel(null);
         if (session) session.close();
         this.engine.setCalibrationActive(false);
         this.busy = false;

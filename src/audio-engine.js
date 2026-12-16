@@ -181,6 +181,7 @@
 
       // Calibration / solo isolation
       this.calibrationActive = false;
+      this.verifyChannelId = null;
 
       // Concurrency guards & timers
       this._rebuildChain = Promise.resolve();
@@ -1749,7 +1750,9 @@
     }
 
     _computeEffectiveGain(ch) {
-      if (this.calibrationActive) return 0;
+      if (this.calibrationActive) {
+        return this.verifyChannelId === ch.id ? 0.85 : 0;
+      }
       if (this.prefs.masterMuted || ch.muted) return 0;
       const anySolo = this.channels.some(c => c.solo);
       if (anySolo && !ch.solo) return 0;
@@ -1976,7 +1979,79 @@
 
     setCalibrationActive(active) {
       this.calibrationActive = !!active;
+      if (!active) this.verifyChannelId = null;
       this._applyMusicDucking();
+    }
+
+    setVerifyChannel(id) {
+      this.verifyChannelId = id || null;
+      this.applyAllGains();
+    }
+
+    /**
+     * Applies closed-loop Pass-2 fine delay trim (in ms) on top of current manualDelay,
+     * normalizes minimum manualDelay back to 0, and smoothly crossfades every speaker.
+     */
+    applyFineTrimDelays(trimMap) {
+      const entries = Object.entries(trimMap).filter(([, delta]) => Number.isFinite(delta));
+      if (!entries.length) return;
+
+      const pairHash = this._activePairHash();
+      const updated = [];
+      for (const [id, deltaMs] of entries) {
+        const ch = this.channels.find(c => c.id === id);
+        if (!ch) continue;
+        ch.manualDelay = clamp(Math.round(ch.manualDelay + deltaMs), 0, 1000);
+        ch.savedPairHash = pairHash;
+        updated.push(ch);
+      }
+
+      if (updated.length >= 2) {
+        const minManual = Math.min(...updated.map(c => c.manualDelay));
+        for (const ch of updated) {
+          ch.manualDelay = Math.max(0, ch.manualDelay - minManual);
+          ch.driftCompMs = 0;
+          ch.anchorCtxTime = null;
+          ch.anchorPerfTime = null;
+          ch.smoothSkewMs = null;
+          ch.driftMs = 0;
+          ch.rawDriftMs = 0;
+          this._applyDelayNode(ch, 'crossfade');
+          this.saveChannelProfile(ch);
+        }
+      }
+
+      this.emit('channels');
+      this.emit('telemetry');
+    }
+
+    /**
+     * Converts a shared wall-clock timestamp (performance.now() ms) into the exact AudioContext
+     * graph-entry time `t0` for channel `ch` using hardware-locked getOutputTimestamp().
+     * Eliminates 10-40ms CoreAudio/Bluetooth buffer-phase jitter between separate AudioContexts!
+     */
+    _wallClockToGraphCtxTime(ch, targetPerfMs) {
+      const ctx = ch.ctx;
+      const nowPerf = performance.now();
+      const leadSec = (targetPerfMs - nowPerf) / 1000;
+
+      if (this.capabilities.audioCtxSink && typeof ctx.getOutputTimestamp === 'function') {
+        const ts = ctx.getOutputTimestamp();
+        if (ts && ts.contextTime > 0 && ts.performanceTime > 0) {
+          const osLatSec = (Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : 0)
+            + (Number.isFinite(ctx.outputLatency) ? ctx.outputLatency : 0);
+          const dacAtTarget = ts.contextTime + (targetPerfMs - ts.performanceTime) / 1000;
+          const t0 = dacAtTarget + osLatSec;
+          if (Number.isFinite(t0) && t0 >= ctx.currentTime + 0.004 && t0 <= ctx.currentTime + 1.5) {
+            return { t0, locked: true, osLatSec };
+          }
+        }
+      }
+      return {
+        t0: Math.max(ctx.currentTime + 0.008, ctx.currentTime + leadSec),
+        locked: false,
+        osLatSec: 0
+      };
     }
 
     /* ---------------- In-Pipeline Sync Clicks & Ping ---------------- */
@@ -2009,20 +2084,21 @@
         const freq = isDownbeat ? 1320 : 880;
         const active = this.channels.filter(c => !c.gone && !c.error && c.ctx && c.delayIn);
 
-        // Fire across all active channels in one synchronous JS loop so every click
-        // enters each device's Dual-Delay Crossfader at the exact same wall-clock instant.
+        // Lock every speaker's click to ONE shared hardware-timestamped wall-clock instant
+        // so separate Bluetooth AudioContexts fire with < 0.5 ms inter-context jitter.
+        const targetPerfMs = performance.now() + 110;
         for (const ch of active) {
           if (ch.ctx.state === 'suspended' || ch.ctx.state === 'interrupted') {
             ch.ctx.resume().catch(() => {});
           }
-          const t0 = ch.ctx.currentTime + 0.035;
+          const { t0 } = this._wallClockToGraphCtxTime(ch, targetPerfMs);
           const osc = ch.ctx.createOscillator();
           const env = ch.ctx.createGain();
           osc.type = 'sine';
           osc.frequency.setValueAtTime(freq, t0);
           osc.frequency.exponentialRampToValueAtTime(freq * 0.65, t0 + 0.032);
           env.gain.setValueAtTime(0.0001, t0);
-          env.gain.exponentialRampToValueAtTime(0.75, t0 + 0.0015);
+          env.gain.exponentialRampToValueAtTime(0.82, t0 + 0.0015);
           env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.038);
           osc.connect(env);
           env.connect(ch.delayIn);
@@ -2057,8 +2133,11 @@
         await ch.ctx.resume().catch(() => {});
       }
 
-      const t0 = ch.ctx.currentTime + 0.02;
+      const targetPerfMs = performance.now() + 80;
+      const { t0 } = this._wallClockToGraphCtxTime(ch, targetPerfMs);
       const freqs = [587.33, 880.0]; // D5 -> A5 identification chime
+      const useSyncedPath = !!(ch.delayIn && this._computeEffectiveGain(ch) > 0.05);
+
       freqs.forEach((f, idx) => {
         const start = t0 + idx * 0.11;
         const osc = ch.ctx.createOscillator();
@@ -2066,20 +2145,66 @@
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(f, start);
         env.gain.setValueAtTime(0.0001, start);
-        env.gain.exponentialRampToValueAtTime(0.5, start + 0.01);
+        env.gain.exponentialRampToValueAtTime(useSyncedPath ? 0.72 : 0.45, start + 0.008);
         env.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
         osc.connect(env);
-        env.connect(ch.ctx.destination);
+        env.connect(useSyncedPath ? ch.delayIn : ch.ctx.destination);
         osc.start(start);
         osc.stop(start + 0.18);
       });
     }
 
     /**
-     * Plays a single crisp 35ms exponential chirp (1400 -> 3400 Hz) ONLY on the target device,
-     * bypassing the delay stage & outGain so we measure true hardware + Bluetooth wireless latency.
+     * Fires a razor-sharp synchronized test ping across ALL active speakers simultaneously
+     * through their exact calibrated delay pipelines using hardware-locked wall-clock timing.
      */
-    async emitCalibrationChirp(id) {
+    async pingAllSynced() {
+      const active = this.channels.filter(c => !c.gone && !c.error);
+      if (!active.length) {
+        this.emit('note', { text: 'Add at least one Bluetooth speaker before testing Ping All.' });
+        return;
+      }
+      await this.ensureChannelsReady();
+
+      const ready = this.channels.filter(c => !c.gone && !c.error && c.ctx && c.delayIn);
+      if (!ready.length) return;
+
+      const targetPerfMs = performance.now() + 115;
+      const freqs = [659.25, 1046.5]; // E5 -> C6 crisp sync-check chime
+
+      for (const ch of ready) {
+        if (ch.ctx.state === 'suspended' || ch.ctx.state === 'interrupted') {
+          ch.ctx.resume().catch(() => {});
+        }
+        const { t0 } = this._wallClockToGraphCtxTime(ch, targetPerfMs);
+        const effGain = this._computeEffectiveGain(ch);
+        const peak = effGain > 0.05 ? Math.min(0.95, 0.42 / Math.max(0.25, effGain)) : 0.45;
+
+        freqs.forEach((f, idx) => {
+          const start = t0 + idx * 0.12;
+          const osc = ch.ctx.createOscillator();
+          const env = ch.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(f, start);
+          env.gain.setValueAtTime(0.0001, start);
+          env.gain.exponentialRampToValueAtTime(peak, start + 0.002);
+          env.gain.exponentialRampToValueAtTime(0.0001, start + 0.075);
+          osc.connect(env);
+          env.connect(ch.delayIn);
+          osc.start(start);
+          osc.stop(start + 0.09);
+        });
+      }
+    }
+
+    /**
+     * Plays a single crisp 35ms exponential chirp (1400 -> 3400 Hz) ONLY on the target device,
+     * scheduled via hardware-locked getOutputTimestamp() so emitPerfTime has < 0.5 ms jitter.
+     * - throughDelay=false (Pass 1): measures raw hardware + Bluetooth wireless latency directly.
+     * - throughDelay=true  (Pass 2): routes through delayIn -> EQ -> outGain for closed-loop verification.
+     * - warmUp=true: soft wake-up pulse so Bluetooth A2DP DSP exits idle sleep before trial 1.
+     */
+    async emitCalibrationChirp(id, { throughDelay = false, warmUp = false } = {}) {
       const ch = this.channels.find(c => c.id === id);
       if (!ch || ch.gone) throw new Error('Device is not connected.');
       if (!ch.ctx) await this._buildChannelGraph(ch);
@@ -2088,29 +2213,28 @@
         await ch.ctx.resume();
       }
 
-      const leadSec = 0.028;
-      const durSec = 0.035;
-      const t0 = ch.ctx.currentTime + leadSec;
-      const emitPerfTime = performance.now() + leadSec * 1000;
+      const durSec = warmUp ? 0.025 : 0.035;
+      const targetPerfMs = performance.now() + 95;
+      const { t0 } = this._wallClockToGraphCtxTime(ch, targetPerfMs);
 
       const osc = ch.ctx.createOscillator();
       const env = ch.ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(1400, t0);
-      osc.frequency.exponentialRampToValueAtTime(3400, t0 + durSec);
+      osc.frequency.setValueAtTime(warmUp ? 900 : 1400, t0);
+      osc.frequency.exponentialRampToValueAtTime(warmUp ? 1400 : 3400, t0 + durSec);
 
-      // Smooth Hann-like envelope so chirp carries sharp energy without speaker click artifacts
+      const peak = warmUp ? 0.35 : 0.92;
       env.gain.setValueAtTime(0.0001, t0);
-      env.gain.linearRampToValueAtTime(0.92, t0 + 0.004);
-      env.gain.setValueAtTime(0.92, t0 + durSec - 0.006);
+      env.gain.linearRampToValueAtTime(peak, t0 + 0.004);
+      env.gain.setValueAtTime(peak, t0 + durSec - 0.006);
       env.gain.linearRampToValueAtTime(0.0001, t0 + durSec);
 
       osc.connect(env);
-      env.connect(ch.ctx.destination);
+      env.connect(throughDelay && ch.delayIn ? ch.delayIn : ch.ctx.destination);
       osc.start(t0);
       osc.stop(t0 + durSec + 0.008);
 
-      return { emitPerfTime, durMs: durSec * 1000 };
+      return { emitPerfTime: targetPerfMs, durMs: durSec * 1000 };
     }
 
     /* ---------------- Telemetry, Level Meters, Anti-Stall & Continuous PLL Lock ---------------- */

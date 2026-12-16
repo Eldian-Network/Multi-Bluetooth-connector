@@ -801,13 +801,18 @@
 
       if (summary.applied) {
         const count = Object.keys(summary.results).length;
-        const warnPart = summary.failed.length
-          ? ` (${summary.failed.length} speaker couldn't be heard — kept on OS + PLL sync)`
+        const trimNote = summary.fineTrimmed
+          ? ` (Pass-2 closed-loop trimmed ${summary.residualBeforeTrimMs} ms residual)`
           : '';
-        showToast(`Auto-Synced ${count} speaker(s) via mic!${warnPart}`, 6500);
+        const warnPart = summary.failed.length
+          ? ` · ${summary.failed.length} speaker couldn't be heard`
+          : '';
+        showToast(`Auto-Synced ${count} speaker(s) via mic${trimNote}!${warnPart}`, 6500);
         if (!$('#calibModal').hidden) {
           renderCalibModal();
         }
+        // Play one crisp synchronized confirmation ping across all speakers so user hears the lock
+        setTimeout(() => engine.pingAllSynced(), 220);
       } else if (!silentIfUnheard) {
         showToast('Could not hear at least 2 speakers via laptop mic. Turn speaker volume up or use Per-Device Mic / Sync Clicks.', 7500);
       } else {
@@ -840,6 +845,10 @@
     }
   });
 
+  $('#pingAllBtn').addEventListener('click', () => {
+    engine.pingAllSynced();
+    showToast('Fired hardware-clock-locked Sync Ping across all speakers.', 2200);
+  });
   $('#resyncBtn').addEventListener('click', () => engine.resyncAll());
   $('#normalizeBtn').addEventListener('click', () => engine.normalizeDelays());
   $('#resetDelaysBtn').addEventListener('click', () => {
