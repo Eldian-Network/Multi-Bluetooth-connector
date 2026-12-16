@@ -38,8 +38,8 @@
               <path class="vol-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/>
             </svg>
           </button>
-          <input id="masterVol" type="range" min="0" max="1.25" step="0.01" value="1" aria-label="Master volume">
-          <output id="masterVolOut" class="mono">100%</output>
+          <input id="masterVol" type="range" min="0" max="1.25" step="0.01" value="0.45" aria-label="Master volume">
+          <output id="masterVolOut" class="mono">45%</output>
         </div>
       </div>
     </header>
@@ -148,14 +148,74 @@
           </div>
         </section>
 
+        <!-- Sound Mixer (3-Band EQ, Vocal Clarity & L/R Stereo Balancer) -->
+        <section class="card" aria-label="Sound Mixer and Left-Right Balancer">
+          <div class="card-head">
+            <div>
+              <h2>Sound Mixer &amp; L/R Balancer</h2>
+              <p class="card-sub">3-band EQ, crystal vocal clarity, and left-to-right stereo balance</p>
+            </div>
+            <label class="clarity-pill" title="Cuts multi-speaker room mud and lifts 3.1 kHz vocal clarity + 9.5 kHz air">
+              <input type="checkbox" id="vocalClarityToggle" checked>
+              <span>Vocal Clarity</span>
+            </label>
+          </div>
+
+          <!-- EQ Presets -->
+          <div class="preset-row" role="group" aria-label="Sound presets">
+            <button class="btn xs preset-btn" data-preset="vocal">Vocal Clear</button>
+            <button class="btn xs preset-btn" data-preset="flat">Flat</button>
+            <button class="btn xs preset-btn" data-preset="bass">Bass + Vocals</button>
+            <button class="btn xs preset-btn" data-preset="warm">Warm</button>
+            <button class="btn xs preset-btn" data-preset="bright">Crisp</button>
+          </div>
+
+          <!-- 3-Band EQ Sliders -->
+          <div class="mixer-eq">
+            <label class="eq-row">
+              <span class="eq-label">Bass <small class="mono">110 Hz</small></span>
+              <input id="eqBassSlider" type="range" min="-12" max="12" step="0.5" value="0">
+              <output id="eqBassOut" class="mono">0.0 dB</output>
+            </label>
+            <label class="eq-row">
+              <span class="eq-label">Mid <small class="mono">1.1 kHz</small></span>
+              <input id="eqMidSlider" type="range" min="-12" max="12" step="0.5" value="1.5">
+              <output id="eqMidOut" class="mono">+1.5 dB</output>
+            </label>
+            <label class="eq-row">
+              <span class="eq-label">Treble <small class="mono">5.5 kHz</small></span>
+              <input id="eqTrebleSlider" type="range" min="-12" max="12" step="0.5" value="2">
+              <output id="eqTrebleOut" class="mono">+2.0 dB</output>
+            </label>
+          </div>
+
+          <!-- Master Left-to-Right Stereo Balancer -->
+          <div class="balancer-box">
+            <div class="balancer-head">
+              <span class="balancer-title">Master Left &harr; Right Balancer</span>
+              <output id="masterBalOut" class="mono">Center (L 100% · R 100%)</output>
+            </div>
+            <div class="balancer-track-row">
+              <button class="btn xs ghost" id="masterBalLeftBtn" title="Shift all audio Left">L</button>
+              <input id="masterBalSlider" type="range" min="-1" max="1" step="0.05" value="0" aria-label="Master Left Right Balance">
+              <button class="btn xs ghost" id="masterBalRightBtn" title="Shift all audio Right">R</button>
+            </div>
+            <div class="balancer-actions">
+              <button class="btn xs accent" id="stereoPairBtn" title="Assign Speaker 1 to Left and Speaker 2 to Right for true wireless stereo">Stereo Pair (L / R)</button>
+              <button class="btn xs ghost" id="centerBalBtn" title="Center master and all speaker balances">Center All</button>
+            </div>
+          </div>
+        </section>
+
         <!-- Sync Lab Card -->
         <section class="card" aria-label="Sync Calibration Lab">
           <div class="card-head">
             <div class="head-with-dot">
               <h2>Sync Engine &amp; Calibration</h2>
               <span class="beat-led" id="beatLed" title="Sync click beat indicator"></span>
+              <span class="sync-lock-pill mono" id="syncLockPill" data-state="idle">Idle</span>
             </div>
-            <button class="btn sm" id="resyncBtn" title="Rebuild all device clocks together">Resync All</button>
+            <button class="btn sm" id="resyncBtn" title="Phase-lock all device clocks together">Resync All</button>
           </div>
 
           <!-- Visual Sync Alignment Chart -->
@@ -165,13 +225,14 @@
 
           <!-- Primary Calibration Actions -->
           <div class="calib-actions">
-            <button class="btn primary" id="syncClicksBtn">Start Sync Clicks</button>
+            <button class="btn primary" id="autoSyncAllBtn" title="Hands-free automatic mic calibration across all connected speakers">Auto-Sync All (Mic)</button>
+            <button class="btn accent" id="syncClicksBtn">Start Sync Clicks</button>
             <select id="bpmSelect" class="sm-select" aria-label="Sync clicks tempo">
               <option value="60">60 BPM (1/sec)</option>
               <option value="90">90 BPM</option>
               <option value="120">120 BPM</option>
             </select>
-            <button class="btn accent" id="openMicCalibBtn">Auto-Calibrate (Mic)</button>
+            <button class="btn sm" id="openMicCalibBtn" title="Measure each speaker or earbud individually">Per-Device Mic…</button>
           </div>
 
           <div class="calib-sub-actions">
@@ -183,8 +244,29 @@
           <div class="toggle-list">
             <label class="toggle-item">
               <div>
+                <span class="toggle-title">Auto-Sync on Connect</span>
+                <span class="toggle-desc">Automatically phase-locks clocks, settles hardware latency, and restores saved profiles when any speaker connects or reconnects.</span>
+              </div>
+              <input type="checkbox" id="autoSyncConnectToggle" checked>
+            </label>
+            <label class="toggle-item">
+              <div>
+                <span class="toggle-title">Auto-Measure New Speakers (Mic)</span>
+                <span class="toggle-desc">Runs a hands-free mic chirp sweep automatically when an uncalibrated speaker joins (best for speakers in the same room).</span>
+              </div>
+              <input type="checkbox" id="autoMicConnectToggle">
+            </label>
+            <label class="toggle-item">
+              <div>
+                <span class="toggle-title">Continuous PLL Drift Lock &amp; Anti-Pause Guard</span>
+                <span class="toggle-desc">Silently tracks Bluetooth clock skew with crackle-free micro-delay lock and auto-recovers paused or stalled speakers.</span>
+              </div>
+              <input type="checkbox" id="driftGuardToggle" checked>
+            </label>
+            <label class="toggle-item">
+              <div>
                 <span class="toggle-title">Auto OS Latency Compensation</span>
-                <span class="toggle-desc">Automatically aligns Chrome's reported hardware latency across devices.</span>
+                <span class="toggle-desc">Aligns Chrome's reported hardware latency across devices (disabled automatically when mic-calibrated).</span>
               </div>
               <input type="checkbox" id="autoCompToggle" checked>
             </label>
@@ -194,13 +276,6 @@
                 <span class="toggle-desc">Lowers YouTube Music to 14% while clicks are active for effortless ear-tuning.</span>
               </div>
               <input type="checkbox" id="duckToggle" checked>
-            </label>
-            <label class="toggle-item">
-              <div>
-                <span class="toggle-title">Auto Drift Guard</span>
-                <span class="toggle-desc">Watches Bluetooth clock skew and automatically recovers stalled or drifted devices.</span>
-              </div>
-              <input type="checkbox" id="driftGuardToggle" checked>
             </label>
           </div>
         </section>
@@ -275,6 +350,7 @@
 
       <div class="modal-foot">
         <button class="btn ghost" id="clearCalibBtn">Clear</button>
+        <button class="btn accent" id="measureAllModalBtn">Auto-Measure All</button>
         <button class="btn primary" id="applyCalibBtn" disabled>Apply Sync Offsets</button>
       </div>
     </div>

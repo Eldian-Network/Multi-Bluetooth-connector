@@ -14,10 +14,11 @@ Operating systems normally restrict audio output to a single Bluetooth device at
 1. **Captures your YouTube Music Chrome tab cleanly** using `getDisplayMedia` with `suppressLocalAudioPlayback: true` (automatically muting the original tab so your laptop speakers never echo).
 2. **Fans the stereo stream out to every connected Bluetooth device** via isolated Web Audio `AudioContext.setSinkId()` pipelines (`stream.clone()` per output).
 3. **Keeps every Bluetooth device locked in sync** with a 3-layer synchronization system:
-   - **Auto OS Latency Compensation** (`baseLatency + outputLatency`)
+   - **Auto-Sync on Connect** (automatically phase-locks clocks, settles hardware latency, and restores saved acoustic profiles the moment any speaker connects or reconnects)
+   - **Glitch-Free Dual-Delay Crossfader & Integer-Sample Quantization** (eliminates vocal crackling, Doppler pitch-warp, and high-frequency muffling)
+   - **Continuous PLL Drift Lock & Anti-Pause Watchdog** (smoothly tracks Bluetooth clock skew within ±2–3 ms without audio cutouts and auto-recovers stalled/paused speakers)
+   - **1-Click Hands-Free Acoustic Auto-Calibrator** (records sample-accurate PCM with bandpass matched-filter chirp detection to reject room echoes)
    - **In-Pipeline Sync Click Metronome** (with automatic music ducking and ±1 ms nudge controls)
-   - **Acoustic Mic Auto-Calibrator** (measures real wireless Bluetooth latency with your laptop's built-in mic and aligns every device automatically)
-   - **Auto Drift Guard** (monitors `getOutputTimestamp()` clock skew and recovers stalled or drifted headsets)
 
 ---
 
@@ -26,11 +27,15 @@ Operating systems normally restrict audio output to a single Bluetooth device at
 - **Zero-Install YouTube Music Mode (Recommended):** Capture any YouTube Music Chrome tab directly — works on macOS, Windows, and Linux without installing BlackHole or virtual cables.
 - **System Audio / Virtual Cable Mode:** Optional support for **BlackHole 2ch** (macOS) or **VB-Cable** (Windows) if you want to route YouTube Music Desktop, Spotify, or full OS audio.
 - **Local Audio Files Mode:** Drag-and-drop MP3, WAV, FLAC, M4A, or direct audio URLs — routed through the exact same calibrated Bluetooth sync engine.
+- **Sound Mixer, Vocal Clarity & True L/R Stereo Balancer:**
+  - **3-Band EQ Mixer** (Bass `110 Hz`, Mid `1.1 kHz`, Treble `5.5 kHz`, `-12 dB` to `+12 dB`) with 1-click presets (`Vocal Clear`, `Flat`, `Bass + Vocals`, `Warm`, `Crisp`)
+  - **Vocal Clarity Engine** (cuts multi-speaker room mud at `260 Hz`, lifts vocal articulation at `3.1 kHz`, restores Bluetooth air at `9.5 kHz`, plus integer-sample delay quantization)
+  - **Phase-Pure Left ↔ Right Balancer & 1-Click Stereo Pair (L/R):** True `ChannelSplitter`/`ChannelMerger` stereo balancing across Master and each individual speaker, plus 1-click Left/Right stereo speaker pairing
 - **Per-Device Studio Mixer:**
-  - Individual volume (`0%–150%` with built-in soft safety limiter)
-  - Mute, Solo (`S`), L/R Balance, and **Ping** (plays a quick chime on *only* that headset so you know which device is which)
+  - Gentle lower starting volume (45% Master · 65% per speaker) with individual gain (`0%–150%`) and transparent peak safety limiter
+  - Mute, Solo (`S`), dedicated L/R Balance (`L` / `C` / `R` + slider), and **Ping** (plays a quick chime on *only* that headset so you know which device is which)
   - Live per-device VU level meter & master stereo spectrum visualizer
-  - Real-time latency telemetry (`OS`, `Auto`, `Total Delay`, `Mic Measured`) and visual **Sync Alignment Chart**
+  - Real-time latency telemetry (`OS`, `Auto`, `PLL`, `Total`, `Mic`) and visual **Sync Alignment Chart**
 - **Persistent Device Profiles:** Sync offsets and volume settings are automatically saved in `localStorage` by device name, so your calibrated Bluetooth delays restore automatically every session.
 - **100% Local & Private:** Zero dependencies, zero build step, and no audio ever leaves your computer.
 
@@ -87,7 +92,8 @@ Chrome will open automatically at **`http://localhost:8765`**.
    - Select your **YouTube Music** tab.
    - Make sure **"Also share tab audio"** is toggled **ON**, then click **Share**.
 5. **Sync all devices:**
-   - **Fastest (Automatic):** Click **`Auto-Calibrate (Mic)`**, hold each Bluetooth device near your laptop's built-in mic one by one, click **Measure**, then click **`Apply Sync Offsets`**.
+   - **Automatic on Connect:** Speakers automatically phase-lock and align OS latency the moment they connect or reconnect, while **Continuous PLL Drift Lock** keeps them locked within ±2–3 ms.
+   - **1-Click Hands-Free Mic Sync:** Click **`Auto-Sync All (Mic)`** to automatically measure all connected speakers in one sweep (or use **`Per-Device Mic…`** for headphones/earbuds held near the mic individually).
    - **By Ear (Manual Precision):** Click **`Start Sync Clicks`** (music automatically ducks to 14%). Raise the **Sync Delay** slider (or use the `-10 / -5 / -1 / +1 / +5 / +10 ms` nudge buttons) on whichever device sounds *earlier* until all clicks merge into one sharp beat. Leave the slowest device at `0 ms`.
 6. Stop Sync Clicks and enjoy perfectly synced YouTube Music across every connected Bluetooth device!
 
@@ -147,6 +153,14 @@ Multi-Bluetooth-connector/
   Two independent Bluetooth chips run on slightly different quartz crystals. Keep **Auto Drift Guard** enabled or press **Resync All** at any time to re-align all audio clocks instantly.
 - **Custom port:**
   Run `PORT=9000 npm start` if port `8765` is already in use.
+
+---
+
+## Credits
+
+- **Updates & Community:** [@Eldian_bot_update](https://t.me/Eldian_bot_update)
+- **Website:** [https://info.eldian-network.tech](https://info.eldian-network.tech)
+- **Developer:** [t.me/egomaniacme](https://t.me/egomaniacme)
 
 ---
 

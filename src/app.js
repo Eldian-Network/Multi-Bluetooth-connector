@@ -116,24 +116,117 @@
     $('#startInputBtn').textContent = inputActive ? 'Restart System Capture' : 'Start System Audio Capture';
   }
 
+  function fmtDb(db) {
+    const v = Number(db) || 0;
+    return `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`;
+  }
+
+  function fmtBalanceShort(b) {
+    const v = Math.round((Number(b) || 0) * 100);
+    if (v === 0) return 'Center';
+    return v < 0 ? `L ${Math.abs(v)}%` : `R ${v}%`;
+  }
+
+  function fmtMasterBalance(b) {
+    const v = Number(b) || 0;
+    const pctL = Math.round((v > 0 ? Math.cos(v * Math.PI * 0.5) : 1) * 100);
+    const pctR = Math.round((v < 0 ? Math.cos(-v * Math.PI * 0.5) : 1) * 100);
+    if (Math.abs(v) < 0.01) return `Center (L 100% · R 100%)`;
+    const side = v < 0 ? `Left ${Math.round(-v * 100)}%` : `Right ${Math.round(v * 100)}%`;
+    return `${side} (L ${pctL}% · R ${pctR}%)`;
+  }
+
   function renderPrefs() {
     $('#masterVol').value = engine.prefs.masterVolume;
     $('#masterVolOut').textContent = Math.round(engine.prefs.masterVolume * 100) + '%';
     $('#masterMuteBtn').setAttribute('aria-pressed', String(engine.prefs.masterMuted));
+    $('#autoSyncConnectToggle').checked = !!engine.prefs.autoSyncOnConnect;
+    $('#autoMicConnectToggle').checked = !!engine.prefs.autoMicCalibOnConnect;
     $('#autoCompToggle').checked = !!engine.prefs.autoLatencyComp;
     $('#duckToggle').checked = !!engine.prefs.duckDuringCalib;
     $('#driftGuardToggle').checked = !!engine.prefs.driftGuard;
     $('#bpmSelect').value = String(engine.prefs.clickBpm || 60);
+
+    // Sound Mixer (3-Band EQ, Vocal Clarity & Master L/R Balancer)
+    $('#vocalClarityToggle').checked = !!engine.prefs.vocalClarity;
+    $('#eqBassSlider').value = String(engine.prefs.eqBass || 0);
+    $('#eqBassOut').textContent = fmtDb(engine.prefs.eqBass);
+    $('#eqMidSlider').value = String(engine.prefs.eqMid || 0);
+    $('#eqMidOut').textContent = fmtDb(engine.prefs.eqMid);
+    $('#eqTrebleSlider').value = String(engine.prefs.eqTreble || 0);
+    $('#eqTrebleOut').textContent = fmtDb(engine.prefs.eqTreble);
+
+    const mb = engine.prefs.masterBalance || 0;
+    $('#masterBalSlider').value = String(mb);
+    $('#masterBalOut').textContent = fmtMasterBalance(mb);
+
+    // Highlight active preset button if EQ matches one
+    const presetDefs = {
+      vocal:  [0, 1.5, 2, true],
+      flat:   [0, 0, 0, false],
+      bass:   [5, 0, 1.5, true],
+      warm:   [3, 1, -1, true],
+      bright: [-1, 2, 4.5, true]
+    };
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      const def = presetDefs[btn.dataset.preset];
+      const match = def &&
+        Number(engine.prefs.eqBass) === def[0] &&
+        Number(engine.prefs.eqMid) === def[1] &&
+        Number(engine.prefs.eqTreble) === def[2] &&
+        Boolean(engine.prefs.vocalClarity) === def[3];
+      btn.classList.toggle('active', !!match);
+    });
+  }
+
+  function renderSyncLockPill() {
+    const pill = $('#syncLockPill');
+    if (!pill) return;
+    const health = engine.getSyncHealth();
+    pill.dataset.state = health.state;
+    if (health.state === 'syncing') {
+      pill.textContent = 'Auto-Syncing…';
+    } else if (health.state === 'recovering') {
+      pill.textContent = 'Recovering…';
+    } else if (health.state === 'locked') {
+      pill.textContent = `PLL Locked (±${health.maxSpreadMs} ms)`;
+    } else if (health.state === 'tracking') {
+      pill.textContent = `Locking (${health.maxSpreadMs} ms)`;
+    } else {
+      pill.textContent = health.activeCount >= 2 ? 'Ready' : 'Idle';
+    }
   }
 
   $('#masterVol').addEventListener('input', (e) => {
     engine.setMasterVolume(parseFloat(e.target.value));
   });
   $('#masterMuteBtn').addEventListener('click', () => engine.toggleMasterMute());
+  $('#autoSyncConnectToggle').addEventListener('change', (e) => engine.setPref('autoSyncOnConnect', e.target.checked));
+  $('#autoMicConnectToggle').addEventListener('change', (e) => engine.setPref('autoMicCalibOnConnect', e.target.checked));
   $('#autoCompToggle').addEventListener('change', (e) => engine.setPref('autoLatencyComp', e.target.checked));
   $('#duckToggle').addEventListener('change', (e) => engine.setPref('duckDuringCalib', e.target.checked));
   $('#driftGuardToggle').addEventListener('change', (e) => engine.setPref('driftGuard', e.target.checked));
   $('#bpmSelect').addEventListener('change', (e) => engine.setPref('clickBpm', parseInt(e.target.value, 10)));
+
+  // Sound Mixer & Master L/R Balancer handlers
+  $('#vocalClarityToggle').addEventListener('change', (e) => engine.setVocalClarity(e.target.checked));
+  $('#eqBassSlider').addEventListener('input', (e) => engine.setEqBand('eqBass', parseFloat(e.target.value)));
+  $('#eqMidSlider').addEventListener('input', (e) => engine.setEqBand('eqMid', parseFloat(e.target.value)));
+  $('#eqTrebleSlider').addEventListener('input', (e) => engine.setEqBand('eqTreble', parseFloat(e.target.value)));
+  $('#eqBassSlider').addEventListener('dblclick', () => engine.setEqBand('eqBass', 0));
+  $('#eqMidSlider').addEventListener('dblclick', () => engine.setEqBand('eqMid', 0));
+  $('#eqTrebleSlider').addEventListener('dblclick', () => engine.setEqBand('eqTreble', 0));
+
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => engine.applyEqPreset(btn.dataset.preset));
+  });
+
+  $('#masterBalSlider').addEventListener('input', (e) => engine.setMasterBalance(parseFloat(e.target.value)));
+  $('#masterBalSlider').addEventListener('dblclick', () => engine.setMasterBalance(0));
+  $('#masterBalLeftBtn').addEventListener('click', () => engine.setMasterBalance(-1));
+  $('#masterBalRightBtn').addEventListener('click', () => engine.setMasterBalance(1));
+  $('#stereoPairBtn').addEventListener('click', () => engine.applyStereoPair());
+  $('#centerBalBtn').addEventListener('click', () => engine.centerAllBalances());
 
   /* ---------------- Source Capture Handlers ---------------- */
 
@@ -391,15 +484,16 @@
 
   function channelStatusInfo(ch) {
     if (ch.gone) return { text: 'Disconnected', cls: 'bad' };
-    if (ch.error) return { text: 'Error', cls: 'bad' };
+    if (ch.recovering) return { text: 'Recovering…', cls: 'warn' };
+    if (ch.error) return { text: 'Retrying…', cls: 'warn' };
     if (ch.muted) return { text: 'Muted', cls: 'warn' };
     if (ch.solo) return { text: 'Solo', cls: 'warn' };
-    if (Math.abs(ch.driftMs) > 25) {
-      return { text: `Drift ${ch.driftMs > 0 ? '+' : ''}${ch.driftMs} ms`, cls: 'warn' };
+    if (Math.abs(ch.driftMs) > 15) {
+      return { text: `Locking ${ch.driftMs > 0 ? '+' : ''}${ch.driftMs} ms`, cls: 'warn' };
     }
     if (engine.sourceStream) {
       const total = engine.getTotalDelayMs(ch);
-      return { text: total > 0 ? `Synced (+${total} ms)` : 'Synced (Reference)', cls: '' };
+      return { text: total > 0 ? `Locked (+${total} ms)` : 'Locked (Ref)', cls: '' };
     }
     return { text: 'Ready', cls: '' };
   }
@@ -456,6 +550,18 @@
           <output class="mono delay-out">+${ch.manualDelay} ms</output>
         </label>
 
+        <div class="ch-bal-row">
+          <span class="ch-row-label">L/R Balance</span>
+          <div class="ch-bal-quick">
+            <button type="button" class="bal-chip ${ch.balance <= -0.95 ? 'active' : ''}" data-bal="-1" title="Left channel only">L</button>
+            <button type="button" class="bal-chip ${Math.abs(ch.balance) < 0.05 ? 'active' : ''}" data-bal="0" title="Center stereo">C</button>
+            <button type="button" class="bal-chip ${ch.balance >= 0.95 ? 'active' : ''}" data-bal="1" title="Right channel only">R</button>
+          </div>
+          <input class="bal-slider" type="range" min="-1" max="1" step="0.05" value="${ch.balance}" title="Double-click to center">
+          <span></span>
+          <output class="mono bal-out">${fmtBalanceShort(ch.balance)}</output>
+        </div>
+
         <div class="nudge-row">
           <div class="nudge-btns" aria-label="Fine delay nudge">
             <button class="nudge-btn mono" data-delta="-10">-10ms</button>
@@ -465,17 +571,14 @@
             <button class="nudge-btn mono" data-delta="5">+5ms</button>
             <button class="nudge-btn mono" data-delta="10">+10ms</button>
           </div>
-          <label class="mono" style="font-size:11.5px;color:var(--dim);display:inline-flex;align-items:center;gap:6px;">
-            Bal
-            <input class="bal-slider" type="range" min="-1" max="1" step="0.05" value="${ch.balance}" style="width:68px;accent-color:var(--hue);" title="Double-click to center">
-          </label>
         </div>
 
         <div class="ch-telemetry mono">
           <span class="tel-os">OS: ${ch.reportedLatencyMs} ms</span>
           <span class="tel-auto">Auto: +${engine.prefs.autoLatencyComp ? ch.autoDelay : 0} ms</span>
-          <span class="tel-total">Total Delay: ${totalDelay} ms</span>
-          ${ch.measuredLatencyMs !== null ? `<span class="tel-meas">Mic Measured: ${ch.measuredLatencyMs} ms</span>` : ''}
+          <span class="tel-pll">PLL: +${Math.round(engine.prefs.driftGuard ? ch.driftCompMs : 0)} ms</span>
+          <span class="tel-total">Total: ${totalDelay} ms</span>
+          ${ch.measuredLatencyMs !== null ? `<span class="tel-meas">Mic: ${ch.measuredLatencyMs} ms</span>` : ''}
         </div>
         <p class="ch-err" ${ch.error ? '' : 'hidden'}></p>
       `;
@@ -516,10 +619,31 @@
       });
 
       const balSlider = li.querySelector('.bal-slider');
-      balSlider.addEventListener('input', () => engine.setChannelBalance(ch.id, parseFloat(balSlider.value)));
+      const balOut = li.querySelector('.bal-out');
+      const updateBalUi = (val) => {
+        balSlider.value = String(val);
+        if (balOut) balOut.textContent = fmtBalanceShort(val);
+        li.querySelectorAll('.bal-chip').forEach(c => {
+          const target = parseFloat(c.dataset.bal);
+          const isAct = target === 0 ? Math.abs(val) < 0.05 : (target < 0 ? val <= -0.95 : val >= 0.95);
+          c.classList.toggle('active', isAct);
+        });
+      };
+      balSlider.addEventListener('input', () => {
+        const val = parseFloat(balSlider.value);
+        updateBalUi(val);
+        engine.setChannelBalance(ch.id, val);
+      });
       balSlider.addEventListener('dblclick', () => {
-        balSlider.value = '0';
+        updateBalUi(0);
         engine.setChannelBalance(ch.id, 0);
+      });
+      li.querySelectorAll('.bal-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          const val = parseFloat(chip.dataset.bal);
+          updateBalUi(val);
+          engine.setChannelBalance(ch.id, val);
+        });
       });
 
       ul.append(li);
@@ -547,9 +671,12 @@
       const totalDelay = engine.getTotalDelayMs(ch);
       li.querySelector('.tel-os').textContent = `OS: ${ch.reportedLatencyMs} ms`;
       li.querySelector('.tel-auto').textContent = `Auto: +${engine.prefs.autoLatencyComp ? ch.autoDelay : 0} ms`;
-      li.querySelector('.tel-total').textContent = `Total Delay: ${totalDelay} ms`;
+      const pllEl = li.querySelector('.tel-pll');
+      if (pllEl) pllEl.textContent = `PLL: +${Math.round(engine.prefs.driftGuard ? ch.driftCompMs : 0)} ms`;
+      li.querySelector('.tel-total').textContent = `Total: ${totalDelay} ms`;
     }
     renderSyncChart();
+    renderSyncLockPill();
   }
 
   function renderSyncChart() {
@@ -636,6 +763,71 @@
   });
 
   /* ---------------- Sync Lab Controls ---------------- */
+
+  async function runAutoSyncAllMic({ silentIfUnheard = false, micDeviceId = '' } = {}) {
+    if (calibrator.busy) return;
+    const active = engine.channels.filter(c => !c.gone && !c.error);
+    if (active.length < 2) {
+      if (!silentIfUnheard) {
+        showToast('Connect at least 2 Bluetooth speakers before running Auto-Sync All (Mic).', 5500);
+      }
+      return;
+    }
+
+    if (engine.clicksActive) engine.stopSyncClicks();
+    const res = await engine.refreshDevices();
+    if (!res.hasLabels && !silentIfUnheard) {
+      await engine.unlockDeviceLabels();
+    }
+
+    const btn = $('#autoSyncAllBtn');
+    const modalBtn = $('#measureAllModalBtn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Auto-Syncing…';
+    }
+    if (modalBtn) modalBtn.disabled = true;
+
+    try {
+      const summary = await calibrator.calibrateAll(
+        active.map(c => c.id),
+        micDeviceId || calibrator.pickBestMicId(),
+        (msg) => {
+          showToast(msg, 0);
+          const statusEl = $('#calibStatusText');
+          if (statusEl) statusEl.textContent = msg;
+        }
+      );
+
+      if (summary.applied) {
+        const count = Object.keys(summary.results).length;
+        const warnPart = summary.failed.length
+          ? ` (${summary.failed.length} speaker couldn't be heard — kept on OS + PLL sync)`
+          : '';
+        showToast(`Auto-Synced ${count} speaker(s) via mic!${warnPart}`, 6500);
+        if (!$('#calibModal').hidden) {
+          renderCalibModal();
+        }
+      } else if (!silentIfUnheard) {
+        showToast('Could not hear at least 2 speakers via laptop mic. Turn speaker volume up or use Per-Device Mic / Sync Clicks.', 7500);
+      } else {
+        showToast('Speakers stayed on instant clock + PLL auto-sync (mic could not hear both speakers).', 5000);
+      }
+    } catch (err) {
+      if (!silentIfUnheard) {
+        showToast(err.message || 'Auto-Sync (Mic) failed.', 6500);
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Auto-Sync All (Mic)';
+      }
+      if (modalBtn) modalBtn.disabled = false;
+      if (!$('#calibModal').hidden) renderCalibModal();
+    }
+  }
+
+  $('#autoSyncAllBtn').addEventListener('click', () => runAutoSyncAllMic());
 
   $('#syncClicksBtn').addEventListener('click', async () => {
     if (engine.clicksActive) {
@@ -764,6 +956,10 @@
     renderCalibModal();
   });
 
+  $('#measureAllModalBtn').addEventListener('click', () => {
+    runAutoSyncAllMic({ micDeviceId: $('#calibMicSelect').value });
+  });
+
   $('#applyCalibBtn').addEventListener('click', () => {
     engine.applyMeasuredLatencies(calibrator.getMeasuredMap());
     $('#calibModal').hidden = true;
@@ -781,9 +977,11 @@
         renderChannels();
         renderAvailableOutputs();
         renderHeader();
+        renderSyncLockPill();
         break;
       case 'source':
         renderHeader();
+        renderSyncLockPill();
         if (payload.reason) showToast(payload.reason);
         break;
       case 'prefs':
@@ -793,7 +991,7 @@
       case 'clicks':
         $('#syncClicksBtn').textContent = payload.active ? 'Stop Sync Clicks' : 'Start Sync Clicks';
         $('#syncClicksBtn').classList.toggle('danger', payload.active);
-        $('#syncClicksBtn').classList.toggle('primary', !payload.active);
+        $('#syncClicksBtn').classList.toggle('accent', !payload.active);
         renderHeader();
         break;
       case 'clickBeat': {
@@ -802,6 +1000,12 @@
         setTimeout(() => led.classList.remove('flash', 'downbeat'), 140);
         break;
       }
+      case 'autoSync':
+        renderSyncLockPill();
+        break;
+      case 'autoMicNeeded':
+        runAutoSyncAllMic({ silentIfUnheard: true });
+        break;
       case 'telemetry':
       case 'delayChanged':
         updateChannelTelemetryDom();
@@ -813,7 +1017,7 @@
   });
 
   if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
-    navigator.mediaDevices.addEventListener('devicechange', () => engine.refreshDevices());
+    navigator.mediaDevices.addEventListener('devicechange', () => engine.handleDeviceChange());
   }
 
   /* ---------------- 60fps Visualizer & Per-Device VU Loop ---------------- */
@@ -874,6 +1078,7 @@
   renderPlaylist();
   renderChannels();
   renderHeader();
+  renderSyncLockPill();
   engine.refreshDevices();
   requestAnimationFrame(drawFrame);
 })();
