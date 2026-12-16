@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multi-Bluetooth Connector — Synced YouTube Music Router</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Multi-Bluetooth Connector</h1>
+          <p class="subtitle">Synced multi-device audio router for YouTube Music &amp; Chrome</p>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <div class="live-pill" id="livePill" data-state="idle">
+          <span class="dot"></span>
+          <span id="headerStatus">Idle · No devices added</span>
+        </div>
+
+        <div class="master-bar" aria-label="Master controls">
+          <button class="icon-btn" id="masterMuteBtn" title="Mute all devices" aria-pressed="false" aria-label="Mute all">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path class="vol-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+          </button>
+          <input id="masterVol" type="range" min="0" max="1.25" step="0.01" value="1" aria-label="Master volume">
+          <output id="masterVolOut" class="mono">100%</output>
+        </div>
+      </div>
+    </header>
+
+    <!-- Environment Warnings -->
+    <div id="envBanner" class="banner warn" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- Main Workspace Grid -->
+    <main class="workspace">
+      <!-- Left Column: Audio Source + Sync Lab -->
+      <div class="col-left">
+        <!-- Source Card -->
+        <section class="card" aria-label="Audio Source">
+          <div class="card-head">
+            <h2>Audio Source</h2>
+            <div class="seg" role="tablist" aria-label="Audio source mode">
+              <button class="seg-btn active" id="tabModeBtn" role="tab" aria-selected="true" data-mode="tab">YouTube Music</button>
+              <button class="seg-btn" id="inputModeBtn" role="tab" aria-selected="false" data-mode="input">System Audio</button>
+              <button class="seg-btn" id="fileModeBtn" role="tab" aria-selected="false" data-mode="file">Local Files</button>
+            </div>
+          </div>
+
+          <!-- Live Audio Spectrum Visualizer -->
+          <div class="visualizer-wrap">
+            <canvas id="spectrumCanvas" width="600" height="84" aria-label="Live audio spectrum"></canvas>
+            <div class="vis-overlay">
+              <span class="vis-badge" id="sourceBadge">No source active</span>
+              <span class="vis-meta mono" id="sourceMeta">Stereo 48 kHz</span>
+            </div>
+          </div>
+
+          <!-- Mode 1: YouTube Music Tab Capture (Default, Zero Driver Setup) -->
+          <div class="mode-panel" id="panelTab">
+            <div class="cta-row">
+              <button class="btn primary lg" id="captureTabBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor"/></svg>
+                <span>Capture YouTube Music Tab</span>
+              </button>
+              <button class="btn danger" id="stopTabBtn" hidden>Stop Capture</button>
+              <a class="btn ghost" href="https://music.youtube.com" target="_blank" rel="noopener noreferrer">Open YouTube Music &#8599;</a>
+            </div>
+
+            <ol class="quick-steps">
+              <li><strong>Pair &amp; connect</strong> all your Bluetooth headphones/speakers in macOS or Windows Bluetooth settings, then add them on the right.</li>
+              <li>Open <strong>YouTube Music</strong> in another Chrome tab and start playing a track.</li>
+              <li>Click <strong>Capture YouTube Music Tab</strong>, pick the <strong>Chrome Tab</strong> running YouTube Music, and keep <em>"Also share tab audio"</em> turned <strong>ON</strong>.</li>
+            </ol>
+            <p class="tip">Chrome automatically silences the YouTube Music tab's default speaker output while streaming stereo audio here, preventing echo and keeping your Bluetooth headphones in high-quality A2DP mode.</p>
+          </div>
+
+          <!-- Mode 2: System Audio / Virtual Cable (BlackHole / VB-Cable) -->
+          <div class="mode-panel" id="panelInput" hidden>
+            <div class="input-row">
+              <select id="virtualInputSelect" aria-label="Select virtual audio input">
+                <option value="">Choose virtual audio input…</option>
+              </select>
+              <button class="btn" id="refreshInputsBtn" title="Refresh audio inputs">Refresh</button>
+            </div>
+            <div class="cta-row">
+              <button class="btn primary lg" id="startInputBtn">Start System Audio Capture</button>
+              <button class="btn danger" id="stopInputBtn" hidden>Stop Capture</button>
+            </div>
+            <ol class="quick-steps">
+              <li><strong>macOS:</strong> Install <code>brew install blackhole-2ch</code>, restart, and set System Output to <strong>BlackHole 2ch</strong>.</li>
+              <li><strong>Windows:</strong> Install <strong>VB-Cable</strong> and set default playback device to <strong>CABLE Input</strong>.</li>
+              <li>Select the virtual cable above and click <strong>Start System Audio Capture</strong>. Works with YouTube Music Desktop, Spotify, or any app.</li>
+            </ol>
+          </div>
+
+          <!-- Mode 3: Local Audio Files -->
+          <div class="mode-panel" id="panelFile" hidden>
+            <div class="track-header">
+              <div id="trackTitle" class="track-title">No track loaded</div>
+              <div id="trackSub" class="track-sub">Drop audio files anywhere or pick files below.</div>
+            </div>
+
+            <div class="seek-wrap">
+              <input id="seekBar" type="range" min="0" max="1000" value="0" aria-label="Track progress">
+              <div class="time-row mono">
+                <span id="timeCur">0:00</span>
+                <span id="timeDur">0:00</span>
+              </div>
+            </div>
+
+            <div class="transport">
+              <button class="icon-btn" id="prevTrackBtn" aria-label="Previous track">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+              </button>
+              <button class="icon-btn play-btn" id="playTrackBtn" aria-label="Play">
+                <svg id="playTrackIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              </button>
+              <button class="icon-btn" id="nextTrackBtn" aria-label="Next track">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+              </button>
+              <button class="btn primary" id="addFilesBtn">+ Add Files</button>
+              <input id="fileInput" type="file" accept="audio/*" multiple hidden>
+            </div>
+
+            <form class="url-form" id="urlForm">
+              <input id="urlInput" type="url" placeholder="Or paste direct audio URL (https://…mp3)" aria-label="Audio URL">
+              <button class="btn" type="submit">Add URL</button>
+            </form>
+
+            <ol id="playlist" class="playlist"></ol>
+          </div>
+        </section>
+
+        <!-- Sync Lab Card -->
+        <section class="card" aria-label="Sync Calibration Lab">
+          <div class="card-head">
+            <div class="head-with-dot">
+              <h2>Sync Engine &amp; Calibration</h2>
+              <span class="beat-led" id="beatLed" title="Sync click beat indicator"></span>
+            </div>
+            <button class="btn sm" id="resyncBtn" title="Rebuild all device clocks together">Resync All</button>
+          </div>
+
+          <!-- Visual Sync Alignment Chart -->
+          <div class="sync-chart" id="syncChart">
+            <div class="sync-empty">Add 2 or more Bluetooth devices to visualize sync alignment.</div>
+          </div>
+
+          <!-- Primary Calibration Actions -->
+          <div class="calib-actions">
+            <button class="btn primary" id="syncClicksBtn">Start Sync Clicks</button>
+            <select id="bpmSelect" class="sm-select" aria-label="Sync clicks tempo">
+              <option value="60">60 BPM (1/sec)</option>
+              <option value="90">90 BPM</option>
+              <option value="120">120 BPM</option>
+            </select>
+            <button class="btn accent" id="openMicCalibBtn">Auto-Calibrate (Mic)</button>
+          </div>
+
+          <div class="calib-sub-actions">
+            <button class="btn sm ghost" id="normalizeBtn" title="Subtract minimum delay across all devices">Normalize Delays</button>
+            <button class="btn sm ghost" id="resetDelaysBtn" title="Zero out manual delays on all devices">Reset Manual Delays</button>
+          </div>
+
+          <!-- Smart Engine Toggles -->
+          <div class="toggle-list">
+            <label class="toggle-item">
+              <div>
+                <span class="toggle-title">Auto OS Latency Compensation</span>
+                <span class="toggle-desc">Automatically aligns Chrome's reported hardware latency across devices.</span>
+              </div>
+              <input type="checkbox" id="autoCompToggle" checked>
+            </label>
+            <label class="toggle-item">
+              <div>
+                <span class="toggle-title">Duck Music During Sync Clicks</span>
+                <span class="toggle-desc">Lowers YouTube Music to 14% while clicks are active for effortless ear-tuning.</span>
+              </div>
+              <input type="checkbox" id="duckToggle" checked>
+            </label>
+            <label class="toggle-item">
+              <div>
+                <span class="toggle-title">Auto Drift Guard</span>
+                <span class="toggle-desc">Watches Bluetooth clock skew and automatically recovers stalled or drifted devices.</span>
+              </div>
+              <input type="checkbox" id="driftGuardToggle" checked>
+            </label>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Connected Bluetooth Outputs & Channel Mixer -->
+      <div class="col-right">
+        <section class="card devices-card" aria-label="Bluetooth Output Devices">
+          <div class="card-head">
+            <div>
+              <h2>Connected Output Devices</h2>
+              <p class="card-sub" id="deviceCountSub">Add your Bluetooth headphones, earbuds, or speakers</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn primary" id="addDeviceBtn">+ Add Device</button>
+              <button class="btn" id="scanDevicesBtn" title="Scan for newly paired Bluetooth devices">Scan</button>
+            </div>
+          </div>
+
+          <!-- Detected / Available Outputs Tray -->
+          <div class="available-wrap" id="availableWrap" hidden>
+            <div class="available-head">
+              <span>Detected Audio Outputs</span>
+              <button class="btn xs ghost" id="addAllDetectedBtn">Add All Non-Virtual</button>
+            </div>
+            <ul id="availableList" class="available-list"></ul>
+          </div>
+
+          <!-- Active Channel Strips -->
+          <ul id="channelList" class="channel-list"></ul>
+
+          <p class="tip">
+            <strong>Pro Tip for Perfect Sync:</strong> Start <em>Sync Clicks</em> (or use <em>Auto-Calibrate with Mic</em>). Raise the <strong>Sync Delay</strong> on whichever Bluetooth device sounds <em>earlier</em> until all clicks merge into one sharp beat. The slowest headset stays at <code>0 ms</code>. Your offsets are saved automatically per device!
+          </p>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span>Multi-Bluetooth Connector · Open Source (MIT)</span>
+      <span>Runs 100% locally in Chrome — zero audio leaves your machine</span>
+    </footer>
+  </div>
+
+  <!-- Mic Auto-Calibration Modal -->
+  <div class="modal-backdrop" id="calibModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="calibModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="calibModalTitle">Acoustic Auto-Calibrator</h2>
+          <p class="card-sub">Measure exact Bluetooth wireless delay with your laptop mic</p>
+        </div>
+        <button class="icon-btn" id="closeCalibModal" aria-label="Close modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="calib-mic-row">
+          <label for="calibMicSelect">Reference Microphone (use your laptop's built-in mic, NOT a Bluetooth mic):</label>
+          <select id="calibMicSelect"></select>
+        </div>
+        <div id="calibMicWarn" class="banner warn sm-banner" hidden>
+          Warning: Avoid selecting a Bluetooth headset mic — use your laptop's Built-in Microphone so headsets stay in stereo A2DP mode.
+        </div>
+
+        <p class="calib-instructions">
+          Hold one Bluetooth earbud/speaker a few inches from your computer microphone and click <strong>Measure</strong>. Repeat for each device, then click <strong>Apply Sync Offsets</strong>.
+        </p>
+
+        <ul id="calibDeviceList" class="calib-device-list"></ul>
+        <div id="calibStatusText" class="calib-status mono"></div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn ghost" id="clearCalibBtn">Clear</button>
+        <button class="btn primary" id="applyCalibBtn" disabled>Apply Sync Offsets</button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="src/audio-engine.js"></script>
+  <script defer src="src/calibrator.js"></script>
+  <script defer src="src/local-player.js"></script>
+  <script defer src="src/app.js"></script>
+</body>
+</html>

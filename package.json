@@ -1,0 +1,27 @@
+{
+  "name": "multi-bluetooth-connector",
+  "version": "1.0.0",
+  "description": "Play YouTube Music (or system/local audio) in sync across multiple Bluetooth headphones and speakers locally in Chrome.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "bluetooth",
+    "multi-bluetooth",
+    "audio-sync",
+    "youtube-music",
+    "web-audio",
+    "chrome",
+    "setSinkId",
+    "headset-mixer"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Eldian-Network/Multi-Bluetooth-connector.git"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}
