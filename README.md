@@ -2,7 +2,10 @@
 
 Play **YouTube Music** (or system audio / local files) **simultaneously and in sync across multiple Bluetooth headphones, earbuds, and speakers** right from Google Chrome — running 100% locally with zero cloud servers and zero driver setup required.
 
+[![Live Demo](https://img.shields.io/badge/Live%20App-multi--bluetooth--connector.vercel.app-0ea5e9?logo=vercel)](https://multi-bluetooth-connector.vercel.app)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](LICENSE)
+
+> **Live Web App (Zero Install):** Open **[https://multi-bluetooth-connector.vercel.app](https://multi-bluetooth-connector.vercel.app)** directly in Google Chrome, Edge, or Brave — all audio processing runs 100% locally in your browser!
 
 ---
 
@@ -51,7 +54,13 @@ Operating systems normally restrict audio output to a single Bluetooth device at
 
 ## Quick Start
 
-### 1. Clone the repository
+### Option A: Use Online (Instant — Hosted on Vercel)
+
+Open **[https://multi-bluetooth-connector.vercel.app](https://multi-bluetooth-connector.vercel.app)** in Google Chrome, Edge, or Brave — no download or install needed (all audio stays 100% local in your browser).
+
+### Option B: Run Locally
+
+#### 1. Clone the repository
 
 ```bash
 git clone https://github.com/Eldian-Network/Multi-Bluetooth-connector.git
